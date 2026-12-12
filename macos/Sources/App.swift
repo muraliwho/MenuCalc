@@ -130,12 +130,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         RootView(state: state, loginItem: loginItem, onHide: { [weak self] in self?.hideCalculator() })
     }
 
-    private func apply(_ theme: Theme) {
+    private func appearance(for theme: Theme) -> NSAppearance? {
         switch theme {
-        case .system: NSApp.appearance = nil
-        case .light: NSApp.appearance = NSAppearance(named: .aqua)
-        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
         }
+    }
+
+    /// Popovers and panels keep their own appearance, so set it on each, not just the app.
+    private func apply(_ theme: Theme) {
+        let look = appearance(for: theme)
+        NSApp.appearance = look
+        popover.appearance = look
+        popover.contentViewController?.view.appearance = look
+        panel?.appearance = look
+        panel?.contentViewController?.view.appearance = look
     }
 
     // MARK: Showing and hiding
@@ -199,6 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             p.isMovableByWindowBackground = true
             p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             p.delegate = self
+            p.appearance = appearance(for: state.theme)
+            hosting.view.appearance = appearance(for: state.theme)
             panel = p
         }
         guard let panel else { return }
