@@ -99,7 +99,7 @@ struct CalculatorTests {
         check("8 in oct", prog("8", .oct), "error: Invalid digit for this base")
         check("(2+3)×4 dec", prog("(2+3)×4", .dec), "20")
         check("1 rol 64", prog("1 rol 64", .dec), "1")
-        check("8000000000000000 ror 63 hex", prog("8000000000000000 ror 63", .hex), "1")
+        check("8000000000000000 ror 3F hex", prog("8000000000000000 ror 3F", .hex), "1")
 
         print("— Key presses")
         check("12 + 7 =", keys("12 + 7 =").mainText, "19")
