@@ -7,12 +7,13 @@ struct RootView: View {
     @ObservedObject var state: AppState
     @ObservedObject var loginItem: LoginItem
     var onHide: () -> Void
+    var onMoveIcon: () -> Void = {}
 
     private let tapeWidth: CGFloat = 240
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBar(state: state, loginItem: loginItem, onHide: onHide)
+            HeaderBar(state: state, loginItem: loginItem, onHide: onHide, onMoveIcon: onMoveIcon)
             Divider()
             ToolStrip(state: state)
             content
@@ -46,6 +47,7 @@ struct HeaderBar: View {
     @ObservedObject var state: AppState
     @ObservedObject var loginItem: LoginItem
     var onHide: () -> Void
+    var onMoveIcon: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -69,6 +71,7 @@ struct HeaderBar: View {
                     Text("Dark").tag(Theme.dark)
                 }
                 Toggle("Show in Dock", isOn: $state.showInDock)
+                Button("Move Menu Bar Icon to the Right", action: onMoveIcon)
                 Toggle("Open at Login", isOn: Binding(get: { loginItem.isEnabled }, set: { loginItem.set($0) }))
                 Divider()
                 Button("Hide Calculator  (Esc · ⌥⌘C)", action: onHide)

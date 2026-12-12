@@ -60,17 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.autosaveName = "MenuCalcStatusItem"     // keeps the position you ⌘-drag it to
-        if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "plus.forwardslash.minus", accessibilityDescription: "MenuCalc")
-            image?.isTemplate = true
-            button.image = image
-            button.toolTip = "MenuCalc — click to open, right-click for options"
-            button.target = self
-            button.action = #selector(statusItemClicked(_:))
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        // Once, place the icon at the right end of the menu bar (away from the notch).
+        if !UserDefaults.standard.bool(forKey: "MenuCalc.iconPlacedRight.v1") {
+            UserDefaults.standard.set(true, forKey: "MenuCalc.iconPlacedRight.v1")
+            UserDefaults.standard.set(Self.rightmostPosition, forKey: Self.positionKey)
         }
+        createStatusItem()
 
         let hosting = NSHostingController(rootView: makeRootView())
         hosting.sizingOptions = [.preferredContentSize]
@@ -116,7 +111,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
-    /// Double-clicking MenuCalc again while it runs brings up the calculator.
+    // MARK: Menu bar icon
+
+    private static let autosaveName = "MenuCalcStatusItem"
+    /// macOS stores an icon's menu bar position (distance from the right edge) under this key.
+    private static let positionKey = "NSStatusItem Preferred Position MenuCalcStatusItem"
+    private static let rightmostPosition = 1.0
+
+    private func createStatusItem() {
+        UserDefaults.standard.set(true, forKey: "NSStatusItem Visible \(Self.autosaveName)")
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.autosaveName = Self.autosaveName       // remembers where you ⌘-drag it
+        statusItem.isVisible = true
+        if let button = statusItem.button {
+            let image = NSImage(systemSymbolName: "plus.forwardslash.minus", accessibilityDescription: "MenuCalc")
+            image?.isTemplate = true
+            button.image = image
+            button.toolTip = "MenuCalc — click to open, right-click for options"
+            button.target = self
+            button.action = #selector(statusItemClicked(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+    }
+
+    /// Re-creates the icon at the right end of the menu bar, next to the system icons.
+    @objc func moveIconRight() {
+        if popover.isShown { popover.performClose(nil) }
+        NSStatusBar.system.removeStatusItem(statusItem)
+        UserDefaults.standard.set(Self.rightmostPosition, forKey: Self.positionKey)
+        createStatusItem()
+    }
+
     /// Double-clicking MenuCalc again (or clicking its Dock icon) brings up the calculator.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showPanel()
@@ -150,7 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func makeRootView() -> RootView {
-        RootView(state: state, loginItem: loginItem, onHide: { [weak self] in self?.hideCalculator() })
+        RootView(state: state, loginItem: loginItem,
+                 onHide: { [weak self] in self?.hideCalculator() },
+                 onMoveIcon: { [weak self] in self?.moveIconRight() })
     }
 
     private func appearance(for theme: Theme) -> NSAppearance? {
@@ -271,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         item("Clear Tape", #selector(clearTape))
         item("Dark Mode", #selector(toggleDark), on: state.theme == .dark)
         item("Show in Dock", #selector(toggleDock), on: state.showInDock)
+        item("Move Menu Bar Icon to the Right", #selector(moveIconRight))
         item("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         item("Quit MenuCalc", #selector(quitApp), key: "q")
