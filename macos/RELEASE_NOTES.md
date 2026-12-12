@@ -17,7 +17,9 @@
 
 ### Use
 - Click **±** in the menu bar to open; **Esc** or clicking elsewhere hides it.
-- If the icon is hidden behind the MacBook notch, open MenuCalc again from Applications and it appears as a small floating window. To move the icon, hold **⌘** and drag it to the right.
+- Opening MenuCalc (or double-clicking it again while it runs) shows the calculator as a small floating window at the top right.
+- **⌥⌘C** (Option-Command-C) opens or hides the calculator from anywhere — handy if the menu bar icon is hidden behind the MacBook notch. To move the icon, hold **⌘** and drag it to the right.
+- Optional **Show in Dock** (⋯ menu or right-click the icon): click MenuCalc in the Dock to open it.
 - Keyboard: digits, `+ - * / ^ % ( )`, `Enter` or `=`, `Delete` (backspace). In Computing, `a`–`f` type hex digits and `& | ~ < >` are bit operations.
 - Shortcuts: ⌘1/⌘2/⌘3 switch mode, ⌘T shows the tape, ⇧⌘K clears it, ⌘C copies the result, ⌘Q quits.
 - Right-click the icon for Open at Login, Dark Mode and Quit.

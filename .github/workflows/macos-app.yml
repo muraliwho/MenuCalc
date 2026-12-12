@@ -13,7 +13,7 @@ jobs:
   build:
     runs-on: macos-15   # Apple Silicon runner
     env:
-      VERSION: 1.1.${{ github.run_number }}
+      VERSION: 1.2.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,9 +32,10 @@ jobs:
         continue-on-error: true
         working-directory: macos
         run: |
-          for spec in "Basic light" "Scientific dark" "Computing light"; do
+          # Basic/Scientific: menu bar popover. Computing: the floating window shown when MenuCalc is opened.
+          for spec in "Basic light --popover" "Scientific dark --popover" "Computing light --panel"; do
             set -- $spec
-            open build/MenuCalc.app --args --show --demo --tape --mode "$1" --theme "$2"
+            open build/MenuCalc.app --args --show --demo --tape --mode "$1" --theme "$2" "$3"
             sleep 6
             pgrep -x MenuCalc >/dev/null && echo "MenuCalc running in $1 mode"
             screencapture -x "build/screenshot-$1.png" || true

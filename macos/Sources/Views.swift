@@ -68,9 +68,10 @@ struct HeaderBar: View {
                     Text("Light").tag(Theme.light)
                     Text("Dark").tag(Theme.dark)
                 }
+                Toggle("Show in Dock", isOn: $state.showInDock)
                 Toggle("Open at Login", isOn: Binding(get: { loginItem.isEnabled }, set: { loginItem.set($0) }))
                 Divider()
-                Button("Hide Calculator  (Esc)", action: onHide)
+                Button("Hide Calculator  (Esc · ⌥⌘C)", action: onHide)
                 Button("Quit MenuCalc") { NSApp.terminate(nil) }
             } label: {
                 Image(systemName: "ellipsis.circle")

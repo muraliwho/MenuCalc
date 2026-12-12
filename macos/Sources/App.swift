@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import ServiceManagement
+import Carbon
 
 /// MenuCalc: a menu-bar calculator (no Dock icon, no main window).
 @main
@@ -44,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var lastClose = Date.distantPast
     private var launchedAtLogin = false
     private var cancellables = Set<AnyCancellable>()
+    private var hotKey: HotKey?
 
     // MARK: Launch
 
@@ -86,9 +88,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return self.handleKey(event)
         }
 
+        // ⌥⌘C opens or hides the calculator from anywhere (handy when the icon is behind the notch).
+        hotKey = HotKey(keyCode: kVK_ANSI_C, modifiers: cmdKey | optionKey) { [weak self] in
+            self?.toggleFromShortcut()
+        }
+
+        state.$showInDock
+            .sink { [weak self] show in self?.applyDockIcon(show) }
+            .store(in: &cancellables)
+
         // Opened by hand (not at login): show the calculator so you know it's running.
         if !launchedAtLogin || CommandLine.arguments.contains("--show") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.showCalculator() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                guard let self else { return }
+                if CommandLine.arguments.contains("--popover") { self.showPopover() } else { self.showPanel() }
+            }
         }
         if let i = CommandLine.arguments.firstIndex(of: "--mode"), i + 1 < CommandLine.arguments.count,
            let mode = CalcMode(rawValue: CommandLine.arguments[i + 1]) {
@@ -103,9 +117,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     /// Double-clicking MenuCalc again while it runs brings up the calculator.
+    /// Double-clicking MenuCalc again (or clicking its Dock icon) brings up the calculator.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showCalculator()
+        showPanel()
         return false
+    }
+
+    private func toggleFromShortcut() {
+        if calculatorIsShown { hideCalculator() } else { showPanel() }
+    }
+
+    private func applyDockIcon(_ show: Bool) {
+        NSApp.setActivationPolicy(show ? .regular : .accessory)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -152,30 +175,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private var calculatorIsShown: Bool { popover.isShown || panel?.isVisible == true }
 
-    /// Is the menu bar icon actually visible (not hidden behind the notch or pushed off-screen)?
-    private var statusItemIsVisible: Bool {
-        guard let window = statusItem.button?.window,
-              window.occlusionState.contains(.visible),
-              let screen = window.screen else { return false }
-        let frame = window.frame
-        guard screen.frame.intersects(frame) else { return false }
-        if screen.safeAreaInsets.top > 0,
-           let left = screen.auxiliaryTopLeftArea,
-           let right = screen.auxiliaryTopRightArea {
-            // The notch lies between the two unobscured top areas (convert to global coordinates if needed).
-            let isLocal = screen.frame.minX != 0 && right.maxX <= screen.frame.width + 1
-            let dx = isLocal ? screen.frame.minX : 0
-            let notchMinX = left.maxX + dx
-            let notchMaxX = right.minX + dx
-            if frame.maxX > notchMinX + 1 && frame.minX < notchMaxX - 1 { return false }   // under the notch
-        }
-        return true
-    }
-
-    private func showCalculator() {
-        if statusItemIsVisible { showPopover() } else { showPanel() }
-    }
-
     private func activate() {
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
     }
@@ -216,6 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let panel else { return }
         loginItem.refresh()
         if !panel.isVisible, let screen = NSScreen.main {
+            if let view = panel.contentViewController?.view {
+                view.layoutSubtreeIfNeeded()
+                panel.setContentSize(view.fittingSize)
+            }
             let size = panel.frame.size
             let area = screen.visibleFrame
             panel.setFrameOrigin(NSPoint(x: area.maxX - size.width - 12, y: area.maxY - size.height - 8))
@@ -267,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         item("Show Tape", #selector(toggleTape), on: state.showTape)
         item("Clear Tape", #selector(clearTape))
         item("Dark Mode", #selector(toggleDark), on: state.theme == .dark)
+        item("Show in Dock", #selector(toggleDock), on: state.showInDock)
         item("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         item("Quit MenuCalc", #selector(quitApp), key: "q")
@@ -281,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc private func toggleTape() { state.showTape.toggle() }
     @objc private func clearTape() { state.tape.clear() }
     @objc private func toggleDark() { state.theme = state.theme == .dark ? .light : .dark }
+    @objc private func toggleDock() { state.showInDock.toggle() }
     @objc private func toggleLogin() { loginItem.set(SMAppService.mainApp.status != .enabled) }
     @objc private func quitApp() { NSApp.terminate(nil) }
 

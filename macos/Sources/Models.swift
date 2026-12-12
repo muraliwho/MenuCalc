@@ -561,6 +561,9 @@ final class AppState: ObservableObject {
     @Published var theme: Theme {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "MenuCalc.theme") }
     }
+    @Published var showInDock: Bool {
+        didSet { UserDefaults.standard.set(showInDock, forKey: "MenuCalc.showInDock") }
+    }
 
     let tape = TapeStore()
     let calculator = CalculatorModel()
@@ -572,6 +575,7 @@ final class AppState: ObservableObject {
         mode = savedMode
         showTape = d.object(forKey: "MenuCalc.showTape") as? Bool ?? false
         theme = d.string(forKey: "MenuCalc.theme").flatMap(Theme.init(rawValue:)) ?? .system
+        showInDock = d.bool(forKey: "MenuCalc.showInDock")
         calculator.tape = tape
         calculator.mode = savedMode
         programmer.tape = tape
