@@ -3,5 +3,5 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
-xcrun --sdk macosx swiftc -parse-as-library Sources/Calculator.swift Tests/CalculatorTests.swift -o build/calc-tests
+xcrun --sdk macosx swiftc -parse-as-library Sources/Engine.swift Sources/Models.swift Tests/CalculatorTests.swift -o build/calc-tests
 ./build/calc-tests
