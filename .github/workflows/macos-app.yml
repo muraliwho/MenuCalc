@@ -1,0 +1,59 @@
+name: Build macOS app
+
+on:
+  push:
+    branches: [main]
+    paths: ["macos/**", ".github/workflows/macos-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15   # Apple Silicon runner
+    env:
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: sw_vers && xcrun swiftc --version && uname -m
+
+      - name: Test calculator logic
+        working-directory: macos
+        run: ./test.sh
+
+      - name: Build app, DMG and ZIP
+        working-directory: macos
+        run: ./build.sh
+
+      - name: Smoke test (launch and screenshot)
+        continue-on-error: true
+        working-directory: macos
+        run: |
+          open build/MenuCalc.app --args --show
+          sleep 6
+          pgrep -x MenuCalc && echo "MenuCalc is running"
+          screencapture -x build/screenshot.png || true
+          pkill -x MenuCalc || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MenuCalc-macOS-${{ env.VERSION }}
+          path: |
+            macos/build/MenuCalc-${{ env.VERSION }}.dmg
+            macos/build/MenuCalc-${{ env.VERSION }}.zip
+            macos/build/screenshot.png
+          if-no-files-found: warn
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FILES="macos/build/MenuCalc-$VERSION.dmg macos/build/MenuCalc-$VERSION.zip"
+          [ -f macos/build/screenshot.png ] && FILES="$FILES macos/build/screenshot.png"
+          gh release create "macos-v$VERSION" $FILES \
+            --title "MenuCalc for Mac $VERSION" \
+            --notes-file macos/RELEASE_NOTES.md \
+            --latest

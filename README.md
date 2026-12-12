@@ -1,5 +1,7 @@
 # MenuCalc (web)
 
+> **Want it as a Mac menu bar app?** See [`macos/`](macos/) — download the `.dmg` from [Releases](https://github.com/muraliwho/menucalc/releases/latest).
+
 A menu-bar-style calculator that runs entirely in the browser — one self-contained `index.html`, no build step, no dependencies.
 
 **Live app:** https://muraliwho.github.io/menucalc/
