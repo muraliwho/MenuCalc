@@ -13,7 +13,7 @@ jobs:
   build:
     runs-on: macos-15   # Apple Silicon runner
     env:
-      VERSION: 1.0.${{ github.run_number }}
+      VERSION: 1.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,15 +28,21 @@ jobs:
         working-directory: macos
         run: ./build.sh
 
-      - name: Smoke test (launch and screenshot)
+      - name: Smoke test (launch each mode and screenshot)
         continue-on-error: true
         working-directory: macos
         run: |
-          open build/MenuCalc.app --args --show
-          sleep 6
-          pgrep -x MenuCalc && echo "MenuCalc is running"
-          screencapture -x build/screenshot.png || true
-          pkill -x MenuCalc || true
+          for spec in "Basic light" "Scientific dark" "Computing light"; do
+            set -- $spec
+            open build/MenuCalc.app --args --show --demo --tape --mode "$1" --theme "$2"
+            sleep 6
+            pgrep -x MenuCalc >/dev/null && echo "MenuCalc running in $1 mode"
+            screencapture -x "build/screenshot-$1.png" || true
+            pkill -x MenuCalc || true
+            sleep 2
+            defaults delete com.muraliwho.MenuCalc 2>/dev/null || true
+          done
+          ls -la build/*.png || true
 
       - uses: actions/upload-artifact@v4
         with:
@@ -44,7 +50,7 @@ jobs:
           path: |
             macos/build/MenuCalc-${{ env.VERSION }}.dmg
             macos/build/MenuCalc-${{ env.VERSION }}.zip
-            macos/build/screenshot.png
+            macos/build/screenshot-*.png
           if-no-files-found: warn
 
       - name: Publish GitHub release
@@ -52,7 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           FILES="macos/build/MenuCalc-$VERSION.dmg macos/build/MenuCalc-$VERSION.zip"
-          [ -f macos/build/screenshot.png ] && FILES="$FILES macos/build/screenshot.png"
+          for f in macos/build/screenshot-*.png; do [ -f "$f" ] && FILES="$FILES $f"; done
           gh release create "macos-v$VERSION" $FILES \
             --title "MenuCalc for Mac $VERSION" \
             --notes-file macos/RELEASE_NOTES.md \

@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
+import Combine
 import ServiceManagement
 
-/// MenuCalc: a menu-bar-only calculator (no Dock icon, no main window).
+/// MenuCalc: a menu-bar calculator (no Dock icon, no main window).
 @main
 struct MenuCalcLauncher {
     @MainActor
@@ -15,7 +16,7 @@ struct MenuCalcLauncher {
     }
 }
 
-/// Launch-at-login switch (works when the app is in /Applications).
+/// "Open at Login" switch (works when the app is in /Applications).
 @MainActor
 final class LoginItem: ObservableObject {
     @Published private(set) var isEnabled = SMAppService.mainApp.status == .enabled
@@ -24,27 +25,41 @@ final class LoginItem: ObservableObject {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            NSLog("MenuCalc: launch at login change failed: \(error.localizedDescription)")
+            NSLog("MenuCalc: Open at Login change failed: \(error.localizedDescription)")
         }
-        isEnabled = SMAppService.mainApp.status == .enabled
+        refresh()
     }
 
     func refresh() { isEnabled = SMAppService.mainApp.status == .enabled }
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
-    private let calculator = CalculatorModel()
+    private var panel: NSPanel?
+    private let state = AppState()
     private let loginItem = LoginItem()
     private var keyMonitor: Any?
     private var lastClose = Date.distantPast
+    private var launchedAtLogin = false
+    private var cancellables = Set<AnyCancellable>()
+
+    // MARK: Launch
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if let event = NSAppleEventManager.shared().currentAppleEvent,
+           event.eventID == AEEventID(kAEOpenApplication),
+           event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem) {
+            launchedAtLogin = true
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installEditMenu()
+        installMainMenu()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.autosaveName = "MenuCalcStatusItem"     // keeps the position you ⌘-drag it to
         if let button = statusItem.button {
             let image = NSImage(systemSymbolName: "plus.forwardslash.minus", accessibilityDescription: "MenuCalc")
             image?.isTemplate = true
@@ -55,35 +70,154 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
-        let view = CalculatorView(
-            model: calculator,
-            loginItem: loginItem,
-            onHide: { [weak self] in self?.closePopover() },
-            onQuit: { NSApp.terminate(nil) }
-        )
-        let hosting = NSHostingController(rootView: view)
+        let hosting = NSHostingController(rootView: makeRootView())
         hosting.sizingOptions = [.preferredContentSize]
         popover.contentViewController = hosting
-        popover.behavior = .transient          // clicking elsewhere hides it
+        popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+
+        state.$theme
+            .sink { [weak self] theme in self?.apply(theme) }
+            .store(in: &cancellables)
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             return self.handleKey(event)
         }
 
-        // First launch (or launched with --show): open the calculator so it's easy to find.
-        let firstLaunch = !UserDefaults.standard.bool(forKey: "MenuCalc.launchedBefore")
-        UserDefaults.standard.set(true, forKey: "MenuCalc.launchedBefore")
-        if firstLaunch || CommandLine.arguments.contains("--show") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.showPopover() }
+        // Opened by hand (not at login): show the calculator so you know it's running.
+        if !launchedAtLogin || CommandLine.arguments.contains("--show") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.showCalculator() }
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--mode"), i + 1 < CommandLine.arguments.count,
+           let mode = CalcMode(rawValue: CommandLine.arguments[i + 1]) {
+            state.mode = mode
+        }
+        if CommandLine.arguments.contains("--tape") { state.showTape = true }
+        if CommandLine.arguments.contains("--demo") { runDemo() }
+        if let i = CommandLine.arguments.firstIndex(of: "--theme"), i + 1 < CommandLine.arguments.count,
+           let theme = Theme(rawValue: CommandLine.arguments[i + 1]) {
+            state.theme = theme
+        }
+    }
+
+    /// Double-clicking MenuCalc again while it runs brings up the calculator.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showCalculator()
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
+
+    /// Sample input used for the screenshots made by the build (only with --demo).
+    private func runDemo() {
+        let c = state.calculator
+        c.openParen(); c.digit("2"); c.binaryOperator("+"); c.digit("3"); c.closeParen()
+        c.binaryOperator("×"); c.digit("4"); c.equals()
+        for d in "200" { c.digit(d) }; c.binaryOperator("+"); for d in "10" { c.digit(d) }; c.postfix("%"); c.equals()
+        c.function("sin"); for d in "30" { c.digit(d) }; c.closeParen(); c.equals()
+        for d in "1250" { c.digit(d) }; c.binaryOperator("×"); for d in "12" { c.digit(d) }
+        let p = state.programmer
+        p.setBase(.hex); p.clear()
+        p.digits("FF"); p.binaryOperator(" & "); p.digits("3C"); p.equals()
+        p.digits("1A"); p.binaryOperator(" << "); p.digit("4")
+    }
+
+    private func makeRootView() -> RootView {
+        RootView(state: state, loginItem: loginItem, onHide: { [weak self] in self?.hideCalculator() })
+    }
+
+    private func apply(_ theme: Theme) {
+        switch theme {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    // MARK: Showing and hiding
+
+    private var calculatorIsShown: Bool { popover.isShown || panel?.isVisible == true }
+
+    /// Is the menu bar icon actually visible (not hidden behind the notch or pushed off-screen)?
+    private var statusItemIsVisible: Bool {
+        guard let window = statusItem.button?.window,
+              window.occlusionState.contains(.visible),
+              let screen = window.screen else { return false }
+        let frame = window.frame
+        guard screen.frame.intersects(frame) else { return false }
+        if screen.safeAreaInsets.top > 0,
+           let left = screen.auxiliaryTopLeftArea,
+           let right = screen.auxiliaryTopRightArea {
+            // The notch lies between the two unobscured top areas (convert to global coordinates if needed).
+            let isLocal = screen.frame.minX != 0 && right.maxX <= screen.frame.width + 1
+            let dx = isLocal ? screen.frame.minX : 0
+            let notchMinX = left.maxX + dx
+            let notchMaxX = right.minX + dx
+            if frame.maxX > notchMinX + 1 && frame.minX < notchMaxX - 1 { return false }   // under the notch
+        }
+        return true
+    }
+
+    private func showCalculator() {
+        if statusItemIsVisible { showPopover() } else { showPanel() }
+    }
+
+    private func activate() {
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+    }
+
+    private func showPopover() {
+        guard let button = statusItem.button else { return }
+        panel?.orderOut(nil)
+        activate()
+        loginItem.refresh()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+    }
+
+    /// Floating window near the top-right corner, used when the menu bar icon is hidden.
+    private func showPanel() {
+        if popover.isShown { popover.performClose(nil) }
+        if panel == nil {
+            let hosting = NSHostingController(rootView: makeRootView())
+            hosting.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 500),
+                            styleMask: [.titled, .closable, .fullSizeContentView],
+                            backing: .buffered, defer: false)
+            p.contentViewController = hosting
+            p.title = "MenuCalc"
+            p.titleVisibility = .hidden
+            p.titlebarAppearsTransparent = true
+            p.isFloatingPanel = true
+            p.level = .floating
+            p.hidesOnDeactivate = false
+            p.isReleasedWhenClosed = false
+            p.isMovableByWindowBackground = true
+            p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            p.delegate = self
+            panel = p
+        }
+        guard let panel else { return }
+        loginItem.refresh()
+        if !panel.isVisible, let screen = NSScreen.main {
+            let size = panel.frame.size
+            let area = screen.visibleFrame
+            panel.setFrameOrigin(NSPoint(x: area.maxX - size.width - 12, y: area.maxY - size.height - 8))
+        }
+        activate()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func hideCalculator() {
+        if popover.isShown { popover.performClose(nil) }
+        panel?.orderOut(nil)
+    }
+
+    func popoverDidClose(_ notification: Notification) { lastClose = Date() }
 
     // MARK: Status item
 
@@ -92,44 +226,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             showStatusMenu()
         } else if popover.isShown {
-            closePopover()
+            hideCalculator()
         } else if Date().timeIntervalSince(lastClose) > 0.25 {
             // (A transient popover closes on mouse-down over the icon; don't reopen on mouse-up.)
             showPopover()
         }
     }
 
-    private func showPopover() {
-        guard let button = statusItem.button else { return }
-        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
-        loginItem.refresh()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
-    }
-
-    private func closePopover() {
-        if popover.isShown { popover.performClose(nil) }
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        lastClose = Date()
-    }
-
     private func showStatusMenu() {
-        closePopover()
+        hideCalculator()
         let menu = NSMenu()
-        let open = NSMenuItem(title: "Open Calculator", action: #selector(openFromMenu), keyEquivalent: "")
-        open.target = self
-        menu.addItem(open)
+        func item(_ title: String, _ action: Selector, key: String = "", on: Bool? = nil) {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.target = self
+            if let on { i.state = on ? .on : .off }
+            menu.addItem(i)
+        }
+        item("Open Calculator", #selector(openFromMenu))
         menu.addItem(.separator())
-        let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
+        for (n, mode) in CalcMode.allCases.enumerated() {
+            let i = NSMenuItem(title: mode.rawValue, action: #selector(selectMode(_:)), keyEquivalent: "\(n + 1)")
+            i.target = self
+            i.tag = n
+            i.state = state.mode == mode ? .on : .off
+            menu.addItem(i)
+        }
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit MenuCalc", action: #selector(quitApp), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
+        item("Show Tape", #selector(toggleTape), on: state.showTape)
+        item("Clear Tape", #selector(clearTape))
+        item("Dark Mode", #selector(toggleDark), on: state.theme == .dark)
+        item("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
+        menu.addItem(.separator())
+        item("Quit MenuCalc", #selector(quitApp), key: "q")
 
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
@@ -137,58 +265,130 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func openFromMenu() { showPopover() }
+    @objc private func selectMode(_ sender: NSMenuItem) { state.mode = CalcMode.allCases[sender.tag]; showPopover() }
+    @objc private func toggleTape() { state.showTape.toggle() }
+    @objc private func clearTape() { state.tape.clear() }
+    @objc private func toggleDark() { state.theme = state.theme == .dark ? .light : .dark }
     @objc private func toggleLogin() { loginItem.set(SMAppService.mainApp.status != .enabled) }
     @objc private func quitApp() { NSApp.terminate(nil) }
 
     // MARK: Keyboard
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
-        guard popover.isShown else { return event }
-        if event.keyCode == 53 { closePopover(); return nil }          // Esc hides
+        guard calculatorIsShown else { return event }
+        if event.keyCode == 53 { hideCalculator(); return nil }                 // Esc hides
 
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.command) {
-            switch event.charactersIgnoringModifiers?.lowercased() {
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if flags == .command {
+            switch key {
+            case "1": state.mode = .basic; return nil
+            case "2": state.mode = .scientific; return nil
+            case "3": state.mode = .computing; return nil
+            case "t": state.showTape.toggle(); return nil
             case "q": NSApp.terminate(nil); return nil
+            case "w": hideCalculator(); return nil
             case "c": copyResult(); return nil
-            case "v":
-                if let text = NSPasteboard.general.string(forType: .string) { calculator.paste(text) }
-                return nil
+            case "v": paste(); return nil
             default: return event
             }
         }
+        if flags == [.command, .shift], key == "k" { state.tape.clear(); return nil }
+        if flags.contains(.command) || flags.contains(.control) { return event }
 
+        return state.mode == .computing ? programmerKey(event) : decimalKey(event)
+    }
+
+    private func decimalKey(_ event: NSEvent) -> NSEvent? {
+        let m = state.calculator
         switch event.keyCode {
-        case 36, 76: calculator.equals(); return nil                   // Return, keypad Enter
-        case 51: calculator.backspace(); return nil                    // Delete
-        case 117: calculator.clear(); return nil                       // Forward delete
+        case 36, 76: m.equals(); return nil
+        case 51: m.backspace(); return nil
+        case 117: m.clear(); return nil
         default: break
         }
-
         guard let c = event.characters?.first else { return event }
         switch c {
-        case "0"..."9": calculator.digit(c)
-        case ".", ",": calculator.decimalPoint()
-        case "+": calculator.operation("+")
-        case "-": calculator.operation("−")
-        case "*", "x", "X": calculator.operation("×")
-        case "/": calculator.operation("÷")
-        case "%": calculator.percent()
-        case "=": calculator.equals()
-        case "c", "C": calculator.clear()
-        case "_": calculator.toggleSign()
+        case "0"..."9": m.digit(c)
+        case ".", ",": m.decimalPoint()
+        case "+": m.binaryOperator("+")
+        case "-": m.binaryOperator("−")
+        case "*", "x", "X": m.binaryOperator("×")
+        case "/": m.binaryOperator("÷")
+        case "^": m.binaryOperator("^")
+        case "%": m.postfix("%")
+        case "!": m.postfix("!")
+        case "(": m.openParen()
+        case ")": m.closeParen()
+        case "=": m.equals()
+        case "c", "C": m.clear()
+        case "p": m.insert("π")
+        case "e": m.insert("e")
+        case "s": m.function("sin")
+        case "o": m.function("cos")
+        case "t": m.function("tan")
+        case "l": m.function("ln")
+        case "r": m.function("√")
+        default: return event
+        }
+        return nil
+    }
+
+    private func programmerKey(_ event: NSEvent) -> NSEvent? {
+        let m = state.programmer
+        switch event.keyCode {
+        case 36, 76: m.equals(); return nil
+        case 51: m.backspace(); return nil
+        case 117: m.clear(); return nil
+        default: break
+        }
+        guard let c = event.characters?.first else { return event }
+        switch c {
+        case "0"..."9": m.digit(c)
+        case "a"..."f", "A"..."F": m.digit(Character(String(c).uppercased()))
+        case "+": m.binaryOperator("+")
+        case "-": m.binaryOperator("−")
+        case "*", "x", "X": m.binaryOperator("×")
+        case "/": m.binaryOperator("÷")
+        case "%": m.binaryOperator(" mod ")
+        case "&": m.binaryOperator(" & ")
+        case "|": m.binaryOperator(" | ")
+        case "^": m.binaryOperator(" ^ ")
+        case "~": m.not()
+        case "<": m.binaryOperator(" << ")
+        case ">": m.binaryOperator(" >> ")
+        case "(": m.openParen()
+        case ")": m.closeParen()
+        case "=": m.equals()
         default: return event
         }
         return nil
     }
 
     private func copyResult() {
+        let text = state.mode == .computing ? state.programmer.copyText : state.calculator.copyText
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(calculator.copyText, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func paste() {
+        guard let raw = NSPasteboard.general.string(forType: .string) else { return }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: " ", with: "")
+        if state.mode == .computing {
+            var digits = text.uppercased()
+            if digits.hasPrefix("0X") { digits.removeFirst(2) }
+            if let v = try? ProgrammerEvaluator.parse(digits, base: state.programmer.base) {
+                state.programmer.insertValue(v)
+            }
+        } else if let v = Double(text.replacingOccurrences(of: "$", with: "")), v.isFinite {
+            state.calculator.insertValue(v)
+        }
     }
 
     /// Accessory apps have no visible menu bar; a main menu still enables standard shortcuts.
-    private func installEditMenu() {
+    private func installMainMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
