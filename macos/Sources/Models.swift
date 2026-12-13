@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CoreGraphics
 
 enum CalcMode: String, CaseIterable, Codable, Identifiable {
     case basic = "Basic"
