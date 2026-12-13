@@ -13,6 +13,7 @@
 - **Scientific** — 2nd (inverse trig), Deg/Rad, x², x³, xʸ, eˣ, 10ˣ, 1/x, √, ∛, ln, log, log₂, sin/cos/tan, sinh/cosh/tanh, x!, |x|, π, e, Ans, Rand, ʸ√x, EE, mod, nCr, nPr.
 - **Computing** — HEX / DEC / OCT / BIN (64-bit) with live conversions, A–F, AND, OR, XOR, NOT, <<, >>, ROL, ROR, mod, 2's complement.
 - **Tape** — every calculation and result, oldest to newest; click a line to reuse its result; **Clear** empties it.
+- **Calendar** under the calculator — previous, current and next month with weekday initials; Saturdays in blue, Sundays in red, today highlighted. Use ‹ › (or swipe/scroll over it) to move a month at a time, click the year to jump to any year, and **Today** to come back. The **Calendar** button shows or hides it.
 - **Auto / Light / Dark** appearance button, and a red **Quit** button.
 
 ### Use

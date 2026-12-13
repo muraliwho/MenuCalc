@@ -564,6 +564,12 @@ final class AppState: ObservableObject {
     @Published var showInDock: Bool {
         didSet { UserDefaults.standard.set(showInDock, forKey: "MenuCalc.showInDock") }
     }
+    @Published var showCalendar: Bool {
+        didSet { UserDefaults.standard.set(showCalendar, forKey: "MenuCalc.showCalendar") }
+    }
+    /// Where the calendar is drawn (window coordinates, top-left origin), for trackpad/mouse scrolling.
+    var calendarFrame: CGRect = .zero
+    let calendarModel = CalendarModel()
 
     let tape = TapeStore()
     let calculator = CalculatorModel()
@@ -576,6 +582,7 @@ final class AppState: ObservableObject {
         showTape = d.object(forKey: "MenuCalc.showTape") as? Bool ?? false
         theme = d.string(forKey: "MenuCalc.theme").flatMap(Theme.init(rawValue:)) ?? .system
         showInDock = d.bool(forKey: "MenuCalc.showInDock")
+        showCalendar = d.object(forKey: "MenuCalc.showCalendar") as? Bool ?? true
         calculator.tape = tape
         calculator.mode = savedMode
         programmer.tape = tape
@@ -590,5 +597,85 @@ final class AppState: ObservableObject {
             if let d = entry.decimalValue { calculator.insertValue(d) }
             else if let v = entry.integerValue { calculator.insertValue(Double(v)) }
         }
+    }
+}
+
+// MARK: - Calendar
+
+/// Three-month calendar strip: previous, current (center) and next month.
+final class CalendarModel: ObservableObject {
+    @Published private(set) var year: Int
+    @Published private(set) var month: Int          // center month, 1...12
+    let calendar: Calendar
+
+    struct MonthInfo: Identifiable {
+        let year: Int
+        let month: Int
+        let firstWeekday: Int      // weekday of day 1 (1 = Sunday … 7 = Saturday)
+        let leadingBlanks: Int     // empty cells before day 1
+        let dayCount: Int
+        var id: Int { year * 12 + month }
+
+        /// Weekday (1 = Sunday … 7 = Saturday) of a day in this month.
+        func weekday(of day: Int) -> Int { (firstWeekday - 1 + day - 1) % 7 + 1 }
+    }
+
+    init(calendar base: Calendar = .current, today: Date = Date()) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.locale = base.locale
+        cal.timeZone = base.timeZone
+        cal.firstWeekday = base.firstWeekday
+        calendar = cal
+        let c = cal.dateComponents([.year, .month], from: today)
+        year = c.year ?? 2026
+        month = c.month ?? 1
+    }
+
+    private static let range = (1 * 12)...(9999 * 12 + 11)
+
+    func shift(by months: Int) {
+        let total = min(max(year * 12 + (month - 1) + months, Self.range.lowerBound), Self.range.upperBound)
+        year = total / 12
+        month = total % 12 + 1
+    }
+
+    func setYear(_ y: Int) { year = min(max(y, 1), 9999) }
+
+    func goToToday(_ today: Date = Date()) {
+        let c = calendar.dateComponents([.year, .month], from: today)
+        year = c.year ?? year
+        month = c.month ?? month
+    }
+
+    func info(offset: Int) -> MonthInfo {
+        let total = year * 12 + (month - 1) + offset
+        return info(year: total / 12, month: total % 12 + 1)
+    }
+
+    func info(year: Int, month: Int) -> MonthInfo {
+        let first = calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date()
+        let weekday = calendar.component(.weekday, from: first)
+        let days = calendar.range(of: .day, in: .month, for: first)?.count ?? 30
+        let blanks = (weekday - calendar.firstWeekday + 7) % 7
+        return MonthInfo(year: year, month: month, firstWeekday: weekday, leadingBlanks: blanks, dayCount: days)
+    }
+
+    /// One-letter weekday headings in display order, with their weekday numbers.
+    var weekdayHeadings: [(letter: String, weekday: Int)] {
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols    // ["S", "M", "T", …], Sunday first
+        return (0..<7).map { i in
+            let weekday = (calendar.firstWeekday - 1 + i) % 7 + 1
+            return (String(symbols[weekday - 1].prefix(1)), weekday)
+        }
+    }
+
+    func monthName(_ month: Int) -> String {
+        let names = calendar.standaloneMonthSymbols
+        return names[(month - 1) % names.count]
+    }
+
+    func isToday(year: Int, month: Int, day: Int, now: Date = Date()) -> Bool {
+        let c = calendar.dateComponents([.year, .month, .day], from: now)
+        return c.year == year && c.month == month && c.day == day
     }
 }

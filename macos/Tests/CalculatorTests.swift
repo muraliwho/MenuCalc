@@ -139,6 +139,41 @@ struct CalculatorTests {
         check("A ignored in DEC", p.mainText, "2")
         p.setBase(.dec)
 
+        print("— Calendar")
+        var sundayFirst = Calendar(identifier: .gregorian)
+        sundayFirst.firstWeekday = 1
+        sundayFirst.timeZone = TimeZone(identifier: "UTC")!
+        let today = sundayFirst.date(from: DateComponents(year: 2026, month: 12, day: 13))!
+        let cal = CalendarModel(calendar: sundayFirst, today: today)
+        let dec = cal.info(offset: 0)
+        check("center month", "\(dec.year)-\(dec.month)", "2026-12")
+        check("Dec 2026 starts Tuesday (2 blanks)", "\(dec.leadingBlanks)", "2")
+        check("Dec 2026 days", "\(dec.dayCount)", "31")
+        check("Dec 13 2026 is Sunday", "\(dec.weekday(of: 13))", "1")
+        check("Dec 19 2026 is Saturday", "\(dec.weekday(of: 19))", "7")
+        check("previous month", "\(cal.info(offset: -1).month)", "11")
+        let jan = cal.info(offset: 1)
+        check("next month", "\(jan.year)-\(jan.month)", "2027-1")
+        check("Jan 2027 starts Friday (5 blanks)", "\(jan.leadingBlanks)", "5")
+        check("Feb 2028 leap days", "\(cal.info(year: 2028, month: 2).dayCount)", "29")
+        check("Feb 1900 days", "\(cal.info(year: 1900, month: 2).dayCount)", "28")
+        check("Feb 2000 days", "\(cal.info(year: 2000, month: 2).dayCount)", "29")
+        check("weekday letters", cal.weekdayHeadings.map(\.letter).joined(), "SMTWTFS")
+        cal.shift(by: 1)
+        check("scroll right → Jan 2027", "\(cal.year)-\(cal.month)", "2027-1")
+        cal.shift(by: -2)
+        check("scroll left twice → Nov 2026", "\(cal.year)-\(cal.month)", "2026-11")
+        cal.setYear(1969)
+        check("pick year 1969", "\(cal.year)-\(cal.month)", "1969-11")
+        cal.goToToday(today)
+        check("Today", "\(cal.year)-\(cal.month)", "2026-12")
+        check("is today", "\(cal.isToday(year: 2026, month: 12, day: 13, now: today))", "true")
+        var mondayFirst = sundayFirst
+        mondayFirst.firstWeekday = 2
+        let calMon = CalendarModel(calendar: mondayFirst, today: today)
+        check("Monday-first letters", calMon.weekdayHeadings.map(\.letter).joined(), "MTWTFSS")
+        check("Monday-first Dec 2026 blanks", "\(calMon.info(offset: 0).leadingBlanks)", "1")
+
         print(failures == 0 ? "\nAll tests passed." : "\n\(failures) test(s) failed.")
         exit(failures == 0 ? 0 : 1)
     }

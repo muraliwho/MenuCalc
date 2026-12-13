@@ -1,6 +1,6 @@
 # MenuCalc for Mac
 
-A native Swift/SwiftUI menu bar calculator with Basic, Scientific and Computing (binary/hex) modes, a calculation tape, and light/dark appearance. Click the **±** icon in the menu bar and the calculator drops down; **Esc** hides it.
+A native Swift/SwiftUI menu bar calculator with Basic, Scientific and Computing (binary/hex) modes, a calculation tape, a three-month calendar, and light/dark appearance. Click the **±** icon in the menu bar and the calculator drops down; **Esc** hides it.
 
 **Download:** [latest release](https://github.com/muraliwho/menucalc/releases/latest) → `MenuCalc-x.y.z.dmg` (universal: Apple Silicon and Intel, macOS 13+).
 Installation steps are in the release notes.
@@ -21,6 +21,8 @@ Every push to `macos/` also builds, tests and publishes a release through GitHub
 ## Files
 - `Sources/App.swift` — menu bar icon, popover / floating window, keyboard shortcuts, appearance, Open at Login, Quit
 - `Sources/Views.swift` — calculator screens, keypads, tape panel
+- `Sources/CalendarViews.swift` — three-month calendar and year picker
+- `Sources/HotKey.swift` — the ⌥⌘C shortcut
 - `Sources/Models.swift` — input handling, tape storage, app settings
 - `Sources/Engine.swift` — expression evaluators (decimal/scientific and 64-bit programmer) and number formatting
 - `Tests/CalculatorTests.swift` — logic tests

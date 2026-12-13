@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let state = AppState()
     private let loginItem = LoginItem()
     private var keyMonitor: Any?
+    private var scrollMonitor: Any?
+    private var scrollAccumulated: CGFloat = 0
     private var lastClose = Date.distantPast
     private var launchedAtLogin = false
     private var cancellables = Set<AnyCancellable>()
@@ -81,6 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             return self.handleKey(event)
+        }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            return self.handleScroll(event)
         }
 
         // ⌥⌘C opens or hides the calculator from anywhere (handy when the icon is behind the notch).
@@ -158,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationWillTerminate(_ notification: Notification) {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
     }
 
     /// Sample input used for the screenshots made by the build (only with --demo).
@@ -202,12 +209,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private var calculatorIsShown: Bool { popover.isShown || panel?.isVisible == true }
 
+    private var calculatorWindows: [NSWindow] {
+        [popover.contentViewController?.view.window, panel].compactMap { $0 }
+    }
+
+    // MARK: Calendar scrolling (trackpad swipe or mouse wheel over the calendar)
+
+    private func handleScroll(_ event: NSEvent) -> NSEvent? {
+        guard state.showCalendar, let window = event.window,
+              calculatorWindows.contains(where: { $0 === window }),
+              let view = (window === panel ? panel?.contentViewController?.view : popover.contentViewController?.view)
+        else { return event }
+        let local = view.convert(event.locationInWindow, from: nil)
+        let point = CGPoint(x: local.x, y: view.isFlipped ? local.y : view.bounds.height - local.y)
+        guard state.calendarFrame.contains(point) else { return event }
+
+        if event.phase == .began { scrollAccumulated = 0 }
+        if !event.momentumPhase.isEmpty { return nil }          // ignore inertia after the swipe
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        scrollAccumulated += abs(dx) >= abs(dy) ? -dx : -dy
+        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 40 : 1
+        if abs(scrollAccumulated) >= threshold {
+            state.calendarModel.shift(by: scrollAccumulated > 0 ? 1 : -1)
+            scrollAccumulated = 0
+        }
+        return nil
+    }
+
     private func activate() {
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
     }
 
     private func showPopover() {
         guard let button = statusItem.button else { return }
+        state.calendarModel.goToToday()
         panel?.orderOut(nil)
         activate()
         loginItem.refresh()
@@ -218,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// Floating window near the top-right corner, used when the menu bar icon is hidden.
     private func showPanel() {
         if popover.isShown { popover.performClose(nil) }
+        if panel?.isVisible != true { state.calendarModel.goToToday() }
         if panel == nil {
             let hosting = NSHostingController(rootView: makeRootView())
             hosting.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
@@ -321,6 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard calculatorIsShown else { return event }
+        // Keys typed in other windows (like the year picker) belong to them.
+        guard let window = event.window, calculatorWindows.contains(where: { $0 === window }) else { return event }
         if event.keyCode == 53 { hideCalculator(); return nil }                 // Esc hides
 
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

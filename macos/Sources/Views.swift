@@ -27,8 +27,13 @@ struct RootView: View {
                         .frame(width: tapeWidth)
                     }
                 }
+            if state.showCalendar {
+                Divider()
+                CalendarStrip(model: state.calendarModel)
+            }
         }
         .fixedSize()
+        .onPreferenceChange(CalendarFrameKey.self) { frame in state.calendarFrame = frame }
     }
 
     @ViewBuilder
@@ -63,6 +68,7 @@ struct HeaderBar: View {
 
             Menu {
                 Toggle("Show Tape", isOn: $state.showTape)
+                Toggle("Show Calendar", isOn: $state.showCalendar)
                 Button("Clear Tape") { state.tape.clear() }
                 Divider()
                 Picker("Appearance", selection: $state.theme) {
@@ -115,6 +121,11 @@ struct ToolStrip: View {
                 state.theme = state.theme.next
             }
             .help("\(state.theme.label) — click to switch Auto → Light → Dark")
+
+            ToolbarButton(title: "Calendar", symbol: "calendar", isOn: state.showCalendar) {
+                state.showCalendar.toggle()
+            }
+            .help("Show/hide the calendar")
             Spacer()
         }
         .padding(.horizontal, 12)
